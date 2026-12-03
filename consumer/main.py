@@ -13,7 +13,7 @@ QUEUE_NAME = "company-events"
 
 def rabbitmq_url() -> str:
     port = os.environ.get("RABBITMQ_PORT", "5672")
-    return os.environ.get("RABBITMQ_URL", f"amqp://guest:guest@localhost:{port}/")
+    return os.environ.get("RABBITMQ_URL", f"amqp://guest:guest@127.0.0.1:{port}/")
 
 
 def handle(conn, body: bytes, message_id: str | None) -> None:

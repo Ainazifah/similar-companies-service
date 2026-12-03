@@ -10,7 +10,7 @@ SCHEMA_FILE = Path(__file__).resolve().parent.parent / "sql" / "schema.sql"
 
 def database_url() -> str:
     port = os.environ.get("POSTGRES_PORT", "5432")
-    default = f"postgresql://postgres:postgres@localhost:{port}/companies"
+    default = f"postgresql://postgres:postgres@127.0.0.1:{port}/companies"
     return os.environ.get("DATABASE_URL", default)
 
 
