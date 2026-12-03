@@ -1,197 +1,127 @@
-# MLE Take-Home: Company Recommendation System
+# Similar Companies Service
 
-Welcome to the **Machine Learning Engineer** take-home from the OneCredit Data & AI team. It's a simplified version of
-a system we run in production, where it powers company recommendations and lead generation.
+Powers the "Similar companies" panel on the OneCredit portal.
 
-**Who it's for:** people early in their career, with 0 to 2 years of experience. Fresh graduates are welcome.
+- **Consumer**: reads company events from RabbitMQ (`company-events`), cleans them, embeds each company's business description, and stores everything in Postgres (pgvector).
+- **API**: given a company's registration number, returns its most similar companies. The similarity search runs in Postgres with pgvector.
 
-If you applied, thanks for your time. If you didn't, we hope this helps you learn something new, such as RabbitMQ or
-pgvector.
+Design decisions, assumptions and open items are in [DESIGN.md](DESIGN.md).
 
-Assessment version: **2026.11** (`mle-v2026.11`). What changed between versions is in [`CHANGELOG.md`](CHANGELOG.md).
+## Requirements
 
-## The scenario
+- Docker (running)
+- [uv](https://docs.astral.sh/uv/) (installs Python 3.14 for you)
+- [just](https://github.com/casey/just)
+- **Windows:** run every command in **Git Bash** (the Justfile needs bash)
+- Internet on the first run only: the embedding model (about 220 MB) is downloaded once
 
-When someone opens a company's page on the OneCredit portal, we want to show a **"Similar companies"** panel next to
-it. Someone looking at a coffee shop chain in Selangor should see other companies that do similar things.
-
-The registry team already publishes every company change to a RabbitMQ queue. Your job is to build the service that
-powers that panel from the feed.
-
-### What the user sees
-
-```
-┌──────────────────────────────────────────────────────────────────────────────┐
-│  OneCredit Portal                                         Search companies…  │
-├──────────────────────────────────────────────────────────────────────────────┤
-│                                                                              │
-│  Sinar Teguh Bakery Sdn. Bhd.                                   SYN-001550   │
-│  Food & Beverage · Selangor                                                  │
-│  Operating cafes and coffee shops in the Klang Valley                        │
-│                                                                              │
-│  Similar companies                                                           │
-│  ┌────────────────────────────────────┐  ┌────────────────────────────────┐  │
-│  │ Seri Sejahtera Food Sdn. Bhd.      │  │ Everbright Pacific Food        │  │
-│  │ Food & Beverage · Johor            │  │ Sdn. Bhd.                      │  │
-│  │                                    │  │ Food & Beverage · Kuala Lumpur │  │
-│  └────────────────────────────────────┘  └────────────────────────────────┘  │
-│  ┌────────────────────────────────────┐  ┌────────────────────────────────┐  │
-│  │ Gemilang Delima Food Sdn. Bhd.     │  │ Pacific Everbright Logistik    │  │
-│  │ Food & Beverage · Johor            │  │ PLT                            │  │
-│  │                                    │  │ Logistics · Kuala Lumpur       │  │
-│  └────────────────────────────────────┘  └────────────────────────────────┘  │
-│                                                                              │
-└──────────────────────────────────────────────────────────────────────────────┘
-```
-
-Clicking a card opens that company's page, with its own "Similar companies" panel.
-
-### How it works for the user
-
-```mermaid
-sequenceDiagram
-    actor User as Portal user
-    participant Portal as OneCredit portal
-    participant Service as Your service
-    participant DB as Postgres + pgvector
-    User->>Portal: Opens the page for SYN-001550
-    Portal->>Service: Similar companies for SYN-001550
-    Service->>DB: Nearest neighbours of SYN-001550
-    DB-->>Service: Closest companies
-    Service-->>Portal: Similar companies, most similar first
-    Portal-->>User: Page with the "Similar companies" panel
-    User->>Portal: Clicks Seri Sejahtera Food Sdn. Bhd.
-    Portal->>Service: Similar companies for SYN-000539
-```
-
-### How the data gets there
-
-```mermaid
-flowchart LR
-    P[Registry feed<br/>producer] -->|company-events| Q[(RabbitMQ)]
-    Q --> C[Your consumer]
-    C -->|embed descriptions| E[Embedding model]
-    C --> D[(Postgres + pgvector<br/>similarity search)]
-    A[Your service] --> D
-    W[OneCredit portal] --> A
-```
-
-### Notes from the registry team
-
-> The feed merges a few upstream sources and we don't validate what they send. Delivery is at-least-once, and every
-> message has an AMQP `message_id`. Each event carries the time the change happened at the source in `updatedAt`. We own
-> the `company-events` queue and declare it as durable with no extra arguments. We can't change the format before your
-> launch, so please work with what's there.
-
-### What the portal needs
-
-- Recommendations that reflect the latest information we've received about each company.
-- No lost companies. If a company is in the feed, users expect to see it on the portal and in other companies'
-  recommendations.
-- Fast enough to render while the company page loads.
-
-## The task
-
-1. Build a **consumer** that reads the `company-events` queue and stores each company in Postgres, with an embedding
-   of its business description in pgvector.
-2. Build the **service** the portal calls: given a company, return its most similar companies, with what the portal
-   needs to draw each card in the mock above. Run the similarity search in Postgres with pgvector. Matching companies
-   on their nature of business is enough for a first version.
-3. Write a short `DESIGN.md` covering the decisions you made, the assumptions you made where the scenario was unclear,
-   what you would change to handle 10x the volume, and what's left.
-4. Optional, up to one hour of your six: go deeper in one area you're strong in. For example: how good the
-   recommendations are, latency at a realistic scale, how you'd monitor this in production, or a design for explaining
-   a recommendation with an LLM (a design only; no paid APIs). Write it up in `DESIGN.md`.
-
-The rest is your call: the schema, the embedding model, your tests and tooling, and the API, including what the portal
-gets back when something goes wrong. Tell us in your own README how to start your consumer and service, and we'll
-follow it.
-
-Where the scenario leaves something open, make a reasonable call and write it down. There isn't one right answer.
-
-## Embeddings
-
-Use an open-source embedding model that runs on a laptop CPU. Don't call a paid API. Some options:
-
-- `BAAI/bge-small-en-v1.5`, a small CPU model (384 dimensions), through
-  [fastembed](https://qdrant.github.io/fastembed/) or sentence-transformers. The panel in the mock above comes from it.
-- A placeholder while you build, such as a hashed bag-of-words vector, as long as you say so in `DESIGN.md`.
-
-## Getting started
-
-You need Docker, [uv](https://docs.astral.sh/uv/) (it installs Python 3.14 for you) and
-[just](https://github.com/casey/just). Setup takes about 5 minutes and doesn't count towards your time.
+## Quick start
 
 ```bash
-just setup      # install the producer's dependencies
-just up         # start Postgres (with pgvector) and RabbitMQ
+just setup      # install dependencies
+just up         # start Postgres (pgvector) and RabbitMQ
 just publish    # publish the registry feed to the queue
-just down       # stop everything and delete the data
 ```
 
-Postgres is at `postgresql://postgres:postgres@localhost:5432/companies`, and the RabbitMQ management UI is at
-http://localhost:15672 (user `guest`, password `guest`). If those ports are taken on your machine, export
-`POSTGRES_PORT`, `RABBITMQ_PORT` or `RABBITMQ_UI_PORT` in your shell before `just up`; `just publish` uses the same
-`RABBITMQ_PORT`.
+### 1. Start the consumer
 
-`just publish` sends the whole feed every time you run it. To start again from an empty queue and database, run
-`just down` and then `just up`.
-
-## What's already here
-
-```
-.
-├── data/feed.jsonl        # the registry feed: 2,518 messages about 2,000 synthetic Malaysian companies, duplicates included
-├── producer/publish.py    # replays the feed onto the queue
-├── docker-compose.yml     # Postgres with pgvector, and RabbitMQ
-└── Justfile               # setup, up, publish, down
+```bash
+uv run python -m consumer.main
 ```
 
-Add whatever else you need (`uv add` for libraries).
+It prints `processed 100 messages`, `processed 200 messages`, and so on. The feed has 2,518 messages. When the counter reaches `processed 2500 messages` and stops (the last 18 are processed but not printed), the queue is empty. Press `Ctrl+C`.
 
-## How to submit
+The consumer creates its tables on start (`sql/schema.sql`), so no manual database setup is needed.
 
-1. Click **Use this template** → **Create a new repository**, and make it **public**. Any name is fine.
-2. Build your solution in your copy, with `DESIGN.md` at the top level.
-3. When you're done, fill in the [submission form](https://docs.google.com/forms/d/e/1FAIpQLSdjCsXP5jFrKrIi4krLVS8Sq0rhM4mLlhycpsAo34sSj4h3FA/viewform) with a link to your repo and your résumé.
+### 2. Start the API (in a second terminal)
 
-If the setup itself is broken (Docker, the services or the data won't start), open a
-[Setup problem](https://github.com/OneCreditMY/mle-take-home/issues/new?template=setup-problem.yml) issue. Issues are public, so don't put your
-solution or personal details in one.
+```bash
+uv run uvicorn api.main:app
+```
 
-## Time
+### 3. Try it
 
-Plan for **4 to 6 hours**, within 7 days of creating your copy, and stop at 6 hours. If you run out of time,
-write down what you'd do next. A clear, honest "here's what's left" counts in your favour.
+```bash
+curl http://127.0.0.1:8000/companies/SYN-001550/similar
+```
 
-## What we look at
+Or open the same URL in a browser. Interactive docs are at http://127.0.0.1:8000/docs.
 
-- Does it work, and does it keep working?
-- How you tested it.
-- How you reasoned about your choices and assumptions in `DESIGN.md`.
-- How readable your code is.
+### Run the tests
 
-We don't expect a perfect or complete solution.
+```bash
+uv run python -m pytest -v
+```
 
-## Using AI tools
+Postgres must be running (`just up`). The API tests insert a few test rows (`SYN-99xxxx`) and delete them afterwards, so loaded data is untouched. The first run downloads the embedding model.
 
-Go ahead. Tell us in `DESIGN.md` which tools you used and for what. In the interview we'll ask you
-to walk us through your code, so make sure you understand everything you submit.
+### Reset everything
 
-## After you submit
+```bash
+just down       # stops the containers and deletes all data
+just up
+```
 
-- We review your work as soon as we can.
-- If we move forward, the next interview is a walkthrough of your code with us.
-- Either way, you'll get written feedback by email.
-- Your repo stays yours. Keep it public as a portfolio piece if you like.
+## API
 
-## About the data
+### `GET /companies/{registration_no}/similar?limit=10`
 
-Everything in this repo is synthetic. We generated it for this assessment.
+`limit` is optional (default 10, from 1 to 50).
 
-- The companies, names, registration numbers, descriptions and events are made up. Any resemblance to a real company
-  or person is a coincidence.
-- No OneCredit customer data, credit data or production data is in this repo, and none was used to create it.
-- Registration numbers use a made-up `SYN-` format, so they can't be mistaken for real Companies Commission of
-  Malaysia (SSM) numbers.
-- Your copy is public, so keep secrets, credentials and personal data out of it.
+```json
+{
+  "registration_no": "SYN-001550",
+  "similar": [
+    {
+      "registration_no": "SYN-000539",
+      "company_name": "Seri Sejahtera Food Sdn. Bhd.",
+      "industry": "Food & Beverage",
+      "state": "Johor",
+      "similarity": 1.0
+    },
+    {
+      "registration_no": "SYN-001650",
+      "company_name": "Everbright Pacific Food Sdn. Bhd.",
+      "industry": "Food & Beverage",
+      "state": "Kuala Lumpur",
+      "similarity": 0.9497
+    }
+  ]
+}
+```
+
+Results are ordered most similar first. Each item has what the portal needs to draw a card, plus the registration number for the click-through. The company itself and struck-off companies are never returned.
+
+| Status | When |
+|---|---|
+| 200 | Success. `similar` is an empty list if the company has no business description. |
+| 400 | The registration number is malformed (expected `SYN-` followed by 6 digits) |
+| 404 | No such company |
+| 422 | `limit` is out of range |
+| 503 | The database is unreachable |
+
+## Configuration
+
+Defaults work with `docker-compose.yml`. Override with environment variables:
+
+| Variable | Default |
+|---|---|
+| `DATABASE_URL` | `postgresql://postgres:postgres@127.0.0.1:5432/companies` |
+| `RABBITMQ_URL` | `amqp://guest:guest@127.0.0.1:5672/` |
+| `POSTGRES_PORT`, `RABBITMQ_PORT` | used in the default URLs above |
+
+The defaults use `127.0.0.1` rather than `localhost`. On some Windows machines `localhost` resolves to IPv6 first, and every connection stalls while Docker (IPv4 only) is tried.
+
+## Project layout
+
+```
+consumer/   queue consumer
+  clean.py    parse and clean one raw message (pure function)
+  embed.py    embedding model wrapper (cached)
+  db.py       Postgres writes (upsert, status change, rejected events)
+  main.py     RabbitMQ loop: save first, ack after commit
+api/        FastAPI service
+sql/        schema.sql (tables and indexes)
+tests/      cleaning, embedding and API tests
+producer/   provided: replays data/feed.jsonl onto the queue
+```
