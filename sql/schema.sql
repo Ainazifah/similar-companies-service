@@ -23,3 +23,6 @@ CREATE TABLE IF NOT EXISTS rejected_events (
     raw_body     TEXT,
     received_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS rejected_events_message_id_key
+    ON rejected_events (message_id) WHERE message_id IS NOT NULL;
