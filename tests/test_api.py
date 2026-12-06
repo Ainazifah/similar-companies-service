@@ -3,7 +3,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from api.main import app
-from consumer.db import database_url, init_schema, vector_literals
+from consumer.db import database_url, init_schema, vector_literal
 
 DIM = 384
 
