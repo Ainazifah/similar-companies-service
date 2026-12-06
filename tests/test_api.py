@@ -3,7 +3,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from api.main import app
-from consumer.db import database_url, vector_literal
+from consumer.db import database_url, init_schema, vector_literals
 
 DIM = 384
 
@@ -30,6 +30,8 @@ def cleanup():
 
 @pytest.fixture(scope="module")
 def client():
+    with psycopg.connect(database_url()) as conn:
+        init_schema(conn)
     cleanup()
     with psycopg.connect(database_url()) as conn:
         for reg, name, industry, state, status, vec in ROWS:
